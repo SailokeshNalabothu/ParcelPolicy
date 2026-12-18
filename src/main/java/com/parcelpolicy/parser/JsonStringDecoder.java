@@ -13,7 +13,6 @@ import com.parcelpolicy.errors.SourcePosition;
  */
 final class JsonStringDecoder {
 
-    private static final int HEX_RADIX = 16;
     private static final int UNICODE_HEX_LENGTH = 4;
 
     private JsonStringDecoder() {
@@ -131,7 +130,14 @@ final class JsonStringDecoder {
             int[] unicodeEscapeCount,
             SourcePosition highSurrogatePos
     ) throws JsonParseException, ResourceLimitException {
-        if (!cursor.hasRemaining() || cursor.peek() != '\\') {
+        if (!cursor.hasRemaining()) {
+            throw new JsonParseException(
+                    ErrorCode.UNEXPECTED_EOF,
+                    "Unexpected end of input after high surrogate escape",
+                    cursor.position()
+            );
+        }
+        if (cursor.peek() != '\\') {
             throw new JsonParseException(
                     ErrorCode.INVALID_SURROGATE_PAIR,
                     "High surrogate must be followed by a low surrogate escape",
@@ -139,7 +145,14 @@ final class JsonStringDecoder {
             );
         }
         cursor.advance(); // consume '\'
-        if (!cursor.hasRemaining() || cursor.peek() != 'u') {
+        if (!cursor.hasRemaining()) {
+            throw new JsonParseException(
+                    ErrorCode.UNEXPECTED_EOF,
+                    "Incomplete escape sequence after high surrogate",
+                    cursor.position()
+            );
+        }
+        if (cursor.peek() != 'u') {
             throw new JsonParseException(
                     ErrorCode.INVALID_SURROGATE_PAIR,
                     "High surrogate must be followed by a Unicode low surrogate escape",
@@ -185,7 +198,7 @@ final class JsonStringDecoder {
             }
             SourcePosition digitPos = cursor.position();
             char hexChar = cursor.advance();
-            int digit = Character.digit(hexChar, HEX_RADIX);
+            int digit = asciiHexDigit(hexChar);
             if (digit < 0) {
                 throw new JsonParseException(
                         ErrorCode.INVALID_UNICODE_ESCAPE,
@@ -198,6 +211,19 @@ final class JsonStringDecoder {
         return (char) value;
     }
 
+    private static int asciiHexDigit(char ch) {
+        if (ch >= '0' && ch <= '9') {
+            return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+            return 10 + (ch - 'a');
+        }
+        if (ch >= 'A' && ch <= 'F') {
+            return 10 + (ch - 'A');
+        }
+        return -1;
+    }
+
     private static void appendLiteralChar(
             ParserCursor cursor,
             EngineConfig config,
@@ -207,11 +233,18 @@ final class JsonStringDecoder {
     ) throws JsonParseException, ResourceLimitException {
         ResourceLimits limits = config.resourceLimits();
         if (config.rejectLoneSurrogates() && Character.isSurrogate(ch)) {
-            if (Character.isLowSurrogate(ch) || !cursor.hasRemaining()) {
+            if (Character.isLowSurrogate(ch)) {
                 throw new JsonParseException(
                         ErrorCode.INVALID_SURROGATE_PAIR,
-                        "Unpaired surrogate character in JSON string",
+                        "Unpaired low surrogate character in JSON string",
                         charPos
+                );
+            }
+            if (!cursor.hasRemaining()) {
+                throw new JsonParseException(
+                        ErrorCode.UNEXPECTED_EOF,
+                        "Unexpected end of input after high surrogate character",
+                        cursor.position()
                 );
             }
             char next = cursor.peek();
